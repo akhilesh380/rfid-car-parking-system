@@ -1,0 +1,160 @@
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+#include <Servo.h>
+#include <SPI.h>
+#include <MFRC522.h>
+
+#define SS_PIN 10
+#define RST_PIN 9
+#define servoPin 2
+
+MFRC522 rfid(SS_PIN, RST_PIN);
+Servo myservo;
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+int Slot = 4;
+const int MaxSlots = 4;
+
+// List of allowed UIDs
+String validUIDs[] = {
+  "3A 30 C0 F6",
+  "9E 10 29 03",
+  "96 5B C8 01",
+  "71 17 46 03"
+};
+
+// Track which cards are currently inside (true = inside)
+bool isInside[4] = {false, false, false, false};
+
+void setup() {
+  Serial.begin(9600);
+  Serial.println("Parking System Initializing...");
+  
+  SPI.begin();
+  rfid.PCD_Init();
+
+  lcd.begin();
+  lcd.backlight();
+
+  myservo.attach(servoPin);
+  myservo.write(100); // gate closed
+
+  lcd.setCursor(0, 0);
+  lcd.print("   ARDUINO     ");
+  lcd.setCursor(0, 1);
+  lcd.print(" PARKING SYSTEM");
+  delay(3000);
+  lcd.clear();
+
+  Serial.println("System Ready. Waiting for card...");
+}
+
+void loop() {
+  if (!rfid.PICC_IsNewCardPresent() || !rfid.PICC_ReadCardSerial()) return;
+
+  String scannedUID = getUID();
+  Serial.print("Scanned UID: ");
+  Serial.println(scannedUID);
+
+  int index = getUIDIndex(scannedUID);
+
+  if (index != -1) {
+    if (!isInside[index] && Slot > 0) {
+      // Entry
+      Slot--;
+      isInside[index] = true;
+      Serial.println("Entry Granted");
+      Serial.print("Slots Remaining: "); Serial.println(Slot);
+
+      lcd.clear();
+      lcd.setCursor(0, 0);
+      lcd.print("Car Entering...");
+      smoothOpenGate();
+      delay(2000);
+      smoothCloseGate();
+      lcd.clear();
+      lcd.setCursor(0, 0);
+      lcd.print("Gate Closed!");
+      delay(2000);
+
+    } else if (isInside[index]) {
+      // Exit
+      Slot++;
+      isInside[index] = false;
+      Serial.println("Exit Granted");
+      Serial.print("Slots Remaining: "); Serial.println(Slot);
+
+      lcd.clear();
+      lcd.setCursor(0, 0);
+      lcd.print("Car Exiting...");
+      smoothOpenGate();
+      delay(2000);
+      smoothCloseGate();
+      lcd.clear();
+      lcd.setCursor(0, 0);
+      lcd.print("Gate Closed!");
+      delay(2000);
+
+    } else if (Slot == 0) {
+      lcd.clear();
+      lcd.setCursor(0, 0);
+      lcd.print(" Parking Full! ");
+      Serial.println("Entry Denied - Parking Full");
+      delay(2000);
+    }
+  } else {
+    lcd.clear();
+    lcd.setCursor(0, 0);
+    lcd.print(" Wrong Card! ");
+    Serial.println("Access Denied - Unregistered Card");
+    delay(2000);
+  }
+
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("WELCOME TO PARK");
+  lcd.setCursor(0, 1);
+  lcd.print("Slot Left: ");
+  lcd.print(Slot);
+
+  rfid.PICC_HaltA();
+  rfid.PCD_StopCrypto1();
+
+  delay(1500);
+}
+
+// Get UID as String
+String getUID() {
+  String uid = "";
+  for (byte i = 0; i < rfid.uid.size; i++) {
+    if (rfid.uid.uidByte[i] < 0x10) uid += "0";
+    uid += String(rfid.uid.uidByte[i], HEX);
+    if (i < rfid.uid.size - 1) uid += " ";
+  }
+  uid.toUpperCase();
+  return uid;
+}
+
+// Return index of scanned UID in validUIDs[], or -1 if not found
+int getUIDIndex(String id) {
+  for (int i = 0; i < 4; i++) {
+    if (id == validUIDs[i]) return i;
+  }
+  return -1;
+}
+
+void smoothOpenGate() {
+  Serial.println("Gate Opening...");
+  for (int pos = 100; pos >= 0; pos--) {
+    myservo.write(pos);
+    delay(10);
+  }
+}
+
+void smoothCloseGate() {
+  Serial.println("Gate Closing...");
+  for (int pos = 0; pos <= 100; pos++) {
+    myservo.write(pos);
+    delay(10);
+  }
+}
